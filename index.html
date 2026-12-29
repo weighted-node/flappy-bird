@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+    <title>Flappy Bird</title>
+    <link rel="stylesheet" href="style.css" />
+</head>
+<body class="light">
+<div class="game-wrapper">
+    <canvas id="gameCanvas" width="400" height="640"></canvas>
+
+    <button id="themeToggle" class="theme-btn" type="button" aria-label="Toggle Light/Dark Mode">
+        🌙 Dark
+    </button>
+
+    <button id="resetBestBtn" class="reset-btn" type="button" title="Reset High Score">
+        Reset HI
+    </button>
+</div>
+
+<p class="hint">
+    Press <strong>Space</strong> / <strong>↑</strong> or <strong>Tap / Click</strong> to flap
+</p>
+
+<script src="game.js"></script>
+</body>
+</html>
