@@ -5,10 +5,7 @@
 A retro, browser-based Flappy Bird clone built with **HTML5 Canvas**, **CSS3**, and **Vanilla JavaScript**.  
 No frameworks, no build tools, just pure 60 FPS arcade gameplay.
 
-[![Live Demo](https://img.shields.io/badge/▶_Play_Live-Vercel-000000?style=for-the-badge&logo=vercel&logoColor=white)](https://flappy-bird-gold-ten.vercel.app)
-[![HTML5](https://img.shields.io/badge/HTML5-Canvas-E34F26?style=for-the-badge&logo=html5&logoColor=white)]()
-[![CSS3](https://img.shields.io/badge/CSS3-Styling-1572B6?style=for-the-badge&logo=css3&logoColor=white)]()
-[![JavaScript](https://img.shields.io/badge/JavaScript-ES6+-F7DF1E?style=for-the-badge&logo=javascript&logoColor=black)]()
+**Live Link:** [https://flappy-bird-gold-ten.vercel.app](https://flappy-bird-gold-ten.vercel.app)
 
 </div>
 
