@@ -2,20 +2,47 @@ const canvas = document.getElementById("gameCanvas");
 const ctx = canvas.getContext("2d");
 const themeToggle = document.getElementById("themeToggle");
 const resetBestBtn = document.getElementById("resetBestBtn");
+const diffButtons = Array.from(document.querySelectorAll(".diff-btn"));
 
 const W = canvas.width;
 const H = canvas.height;
 const GROUND_H = 68;
 const GRASS_H = 18;
 
-const GRAVITY = 0.42;
 const FLAP = -7.6;
 const PIPE_W = 62;
-const PIPE_GAP = 152;
-const PIPE_SPEED = 2.6;
-const SPAWN_FRAMES = 92;
-const BEST_KEY = "flappy_retro_best_v1";
+const BONUS_POINTS = 5;
+const ORB_RADIUS = 20;
+const BEST_PREFIX = "flappy_retro_best_v2_";
 const THEME_KEY = "flappyTheme";
+const DIFF_KEY = "flappyDifficulty";
+
+const DIFFICULTIES = {
+  easy: {
+    label: "EASY",
+    speed: 2.0,
+    spawnFrames: 118, // Fewer green pipes on screen
+    gap: 178,
+    gravity: 0.36,
+    bonus: 3,
+  },
+  medium: {
+    label: "MEDIUM",
+    speed: 2.6,
+    spawnFrames: 92,
+    gap: 152,
+    gravity: 0.42,
+    bonus: 5,
+  },
+  hard: {
+    label: "HARD",
+    speed: 3.5,
+    spawnFrames: 68, // More green pipes & faster scroll
+    gap: 130,
+    gravity: 0.48,
+    bonus: 8,
+  },
+};
 
 let audioCtx = null;
 
@@ -61,6 +88,11 @@ const sfx = {
     playTone(784, 0.08, "square", 0.07);
     setTimeout(() => playTone(1046, 0.14, "square", 0.07), 70);
   },
+  bonus() {
+    [659, 880, 1175, 1568].forEach((freq, i) => {
+      setTimeout(() => playTone(freq, 0.09, "square", 0.075), i * 55);
+    });
+  },
   newBest() {
     const notes = [523, 659, 784, 1046];
     notes.forEach((n, idx) => {
@@ -72,6 +104,7 @@ const sfx = {
   },
 };
 
+// Theme
 let isDark = localStorage.getItem(THEME_KEY) === "dark";
 
 function applyTheme() {
@@ -88,27 +121,60 @@ themeToggle.addEventListener("click", (e) => {
 
 applyTheme();
 
-function loadBestScore() {
-  const raw = localStorage.getItem(BEST_KEY);
-  const parsed = Number.parseInt(raw || "0", 10);
-  return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
+// High score per difficulty
+function loadBestScore(diffKey) {
+  try {
+    const raw = localStorage.getItem(BEST_PREFIX + diffKey);
+    const parsed = Number.parseInt(raw || "0", 10);
+    return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
+  } catch {
+    return 0;
+  }
 }
 
-function saveBestScore(value) {
+function saveBestScore(diffKey, value) {
   try {
-    localStorage.setItem(BEST_KEY, String(value));
+    localStorage.setItem(BEST_PREFIX + diffKey, String(value));
   } catch {}
 }
 
-let bestScore = loadBestScore();
+let currentDiff = DIFFICULTIES[localStorage.getItem(DIFF_KEY)] ? localStorage.getItem(DIFF_KEY) : "medium";
+let bestScore = loadBestScore(currentDiff);
 let beatBestThisRun = false;
+
+function setDifficulty(diffKey) {
+  if (!DIFFICULTIES[diffKey]) return;
+  currentDiff = diffKey;
+  localStorage.setItem(DIFF_KEY, diffKey);
+  bestScore = loadBestScore(currentDiff);
+  beatBestThisRun = false;
+
+  diffButtons.forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.diff === diffKey);
+  });
+
+  // Reset run cleanly when switching modes
+  bird = { x: 96, y: 260, vy: 0, w: 34, h: 24 };
+  pipes = [];
+  frame = 0;
+  score = 0;
+  resetOrbs();
+  state = "start";
+}
+
+diffButtons.forEach((btn) => {
+  btn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    setDifficulty(btn.dataset.diff);
+  });
+});
 
 if (resetBestBtn) {
   resetBestBtn.addEventListener("click", (e) => {
     e.stopPropagation();
     bestScore = 0;
     beatBestThisRun = false;
-    saveBestScore(0);
+    saveBestScore(currentDiff, 0);
   });
 }
 
@@ -120,17 +186,49 @@ const stars = Array.from({ length: 42 }, (_, i) => ({
 }));
 
 const cloudOrbs = [
-  { x: 60, y: 150, speed: 0.45 },
-  { x: 260, y: 410, speed: 0.35 },
-  { x: 350, y: 210, speed: 0.5 },
+  { x: 160, y: 150, speed: 0.55, collected: false, respawnTimer: 0 },
+  { x: 290, y: 310, speed: 0.45, collected: false, respawnTimer: 0 },
+  { x: 370, y: 455, speed: 0.6, collected: false, respawnTimer: 0 },
 ];
 
+let popups = [];
 let bird = { x: 96, y: 260, vy: 0, w: 34, h: 24 };
 let pipes = [];
 let frame = 0;
 let groundOffset = 0;
 let score = 0;
 let state = "start";
+
+function cfg() {
+  return DIFFICULTIES[currentDiff];
+}
+
+function awardScore(points, isBonus = false) {
+  score += points;
+  if (isBonus) {
+    sfx.bonus();
+  } else {
+    sfx.score();
+  }
+  if (score > bestScore) {
+    bestScore = score;
+    saveBestScore(currentDiff, bestScore);
+    if (!beatBestThisRun) {
+      beatBestThisRun = true;
+      sfx.newBest();
+    }
+  }
+}
+
+function resetOrbs() {
+  cloudOrbs.forEach((orb, i) => {
+    orb.collected = false;
+    orb.respawnTimer = 0;
+    orb.x = W + i * 110;
+    orb.y = 130 + i * 125;
+  });
+  popups = [];
+}
 
 function triggerGameOver() {
   if (state === "gameover") return;
@@ -144,6 +242,7 @@ function resetGame() {
   frame = 0;
   score = 0;
   beatBestThisRun = false;
+  resetOrbs();
   state = "playing";
 }
 
@@ -174,43 +273,73 @@ canvas.addEventListener(
 );
 
 function spawnPipe() {
+  const { gap } = cfg();
   const minTop = 70;
-  const maxTop = H - GROUND_H - PIPE_GAP - 80;
+  const maxTop = H - GROUND_H - gap - 80;
   const top = Math.floor(Math.random() * (maxTop - minTop + 1)) + minTop;
-  pipes.push({ x: W, top, passed: false });
+  pipes.push({ x: W, top, gap, passed: false });
 }
 
 function update() {
+  const { speed, spawnFrames, gravity, bonus } = cfg();
+
   for (const orb of cloudOrbs) {
-    orb.x -= orb.speed;
-    if (orb.x < -50) orb.x = W + 40;
+    if (orb.collected) {
+      orb.respawnTimer--;
+      if (orb.respawnTimer <= 0) {
+        orb.collected = false;
+        orb.x = W + 30;
+        orb.y = 110 + Math.random() * (H - GROUND_H - 220);
+      }
+      continue;
+    }
+
+    orb.x -= orb.speed * (speed / 2.6);
+    if (orb.x < -50) {
+      orb.x = W + 40;
+      orb.y = 110 + Math.random() * (H - GROUND_H - 220);
+    }
   }
+
+  for (const p of popups) {
+    p.y -= 1.1;
+    p.life--;
+  }
+  popups = popups.filter((p) => p.life > 0);
 
   if (state === "playing") {
     frame++;
-    groundOffset = (groundOffset + PIPE_SPEED) % 36;
+    groundOffset = (groundOffset + speed) % 36;
 
-    bird.vy += GRAVITY;
+    bird.vy += gravity;
     bird.y += bird.vy;
 
-    if (frame % SPAWN_FRAMES === 0) spawnPipe();
+    if (frame % spawnFrames === 0) spawnPipe();
+
+    for (const orb of cloudOrbs) {
+      if (orb.collected) continue;
+      const dx = bird.x - orb.x;
+      const dy = bird.y - orb.y;
+      const hitDist = ORB_RADIUS + 16;
+      if (dx * dx + dy * dy <= hitDist * hitDist) {
+        orb.collected = true;
+        orb.respawnTimer = 260;
+        awardScore(bonus, true);
+        popups.push({
+          x: orb.x,
+          y: orb.y - 10,
+          text: `+${bonus}`,
+          life: 48,
+        });
+      }
+    }
 
     for (const pipe of pipes) {
-      pipe.x -= PIPE_SPEED;
+      pipe.x -= speed;
 
       if (!pipe.passed && pipe.x + PIPE_W < bird.x) {
         pipe.passed = true;
-        score++;
-        sfx.score();
-
-        if (score > bestScore) {
-          bestScore = score;
-          saveBestScore(bestScore);
-          if (!beatBestThisRun) {
-            beatBestThisRun = true;
-            sfx.newBest();
-          }
-        }
+        awardScore(1, false);
       }
 
       const pad = 4;
@@ -221,7 +350,7 @@ function update() {
 
       const inX = bRight > pipe.x && bLeft < pipe.x + PIPE_W;
       const hitTop = bTop < pipe.top;
-      const hitBottom = bBottom > pipe.top + PIPE_GAP;
+      const hitBottom = bBottom > pipe.top + pipe.gap;
 
       if (inX && (hitTop || hitBottom)) {
         triggerGameOver();
@@ -302,8 +431,11 @@ function drawSkyAndBackground() {
   ctx.fillRect(0, H - GROUND_H - 16, W, 16);
 
   for (const orb of cloudOrbs) {
+    if (orb.collected) continue;
+    const pulse = 1 + Math.sin(frame * 0.12) * 0.06;
     ctx.save();
     ctx.translate(orb.x, orb.y);
+    ctx.scale(pulse, pulse);
     ctx.fillStyle = "#ffffff";
     ctx.strokeStyle = "#111";
     ctx.lineWidth = 2.5;
@@ -357,7 +489,7 @@ function drawPipeSegment(x, y, w, h, capAtBottom) {
 function drawPipes() {
   for (const pipe of pipes) {
     drawPipeSegment(pipe.x, -4, PIPE_W, pipe.top + 4, true);
-    const bottomY = pipe.top + PIPE_GAP;
+    const bottomY = pipe.top + pipe.gap;
     drawPipeSegment(pipe.x, bottomY, PIPE_W, H - GROUND_H - bottomY + 4, false);
   }
 }
@@ -428,7 +560,18 @@ function drawRetroText(text, x, y, size, color = "#ffffff") {
   ctx.fillText(text, x, y);
 }
 
+function drawPopups() {
+  for (const p of popups) {
+    ctx.save();
+    ctx.globalAlpha = Math.min(1, p.life / 20);
+    drawRetroText(p.text, p.x, p.y, 22, "#fde047");
+    ctx.restore();
+  }
+}
+
 function drawHUD() {
+  const { label, bonus } = cfg();
+
   ctx.save();
   ctx.translate(28, 28);
   ctx.fillStyle = "#f59e0b";
@@ -450,9 +593,9 @@ function drawHUD() {
   ctx.fillText("x 1", 48, 34);
 
   ctx.font = '900 15px "Courier New", monospace';
-  ctx.strokeText(`HI ${bestScore}`, 18, 62);
+  ctx.strokeText(`${label}  HI ${bestScore}`, 18, 62);
   ctx.fillStyle = "#fde047";
-  ctx.fillText(`HI ${bestScore}`, 18, 62);
+  ctx.fillText(`${label}  HI ${bestScore}`, 18, 62);
 
   if (state === "playing") {
     drawRetroText(String(score), W / 2, 74, 48);
@@ -461,22 +604,23 @@ function drawHUD() {
   if (state === "start") {
     ctx.fillStyle = "rgba(0, 0, 0, 0.3)";
     ctx.fillRect(0, 0, W, H);
-    drawRetroText("FLAPPY", W / 2, 195, 48);
-    drawRetroText("BIRD", W / 2, 243, 48);
-    drawRetroText(`BEST: ${bestScore}`, W / 2, 295, 22, "#fde047");
-    drawRetroText("TAP OR SPACE", W / 2, 345, 20);
+    drawRetroText("FLAPPY", W / 2, 190, 48);
+    drawRetroText("BIRD", W / 2, 238, 48);
+    drawRetroText(`${label} • BEST: ${bestScore}`, W / 2, 290, 20, "#fde047");
+    drawRetroText(`ORB BONUS: +${bonus}`, W / 2, 322, 17, "#ffffff");
+    drawRetroText("TAP OR SPACE", W / 2, 362, 20);
   }
 
   if (state === "gameover") {
     ctx.fillStyle = "rgba(0, 0, 0, 0.45)";
     ctx.fillRect(0, 0, W, H);
-    drawRetroText("GAME OVER", W / 2, 195, 40);
+    drawRetroText("GAME OVER", W / 2, 190, 40);
     if (beatBestThisRun) {
-      drawRetroText("NEW BEST!", W / 2, 236, 20, "#fde047");
+      drawRetroText("NEW BEST!", W / 2, 232, 20, "#fde047");
     }
-    drawRetroText(`SCORE: ${score}`, W / 2, 282, 26);
-    drawRetroText(`BEST: ${bestScore}`, W / 2, 322, 26, "#fde047");
-    drawRetroText("TAP TO RETRY", W / 2, 382, 20);
+    drawRetroText(`SCORE: ${score}`, W / 2, 278, 26);
+    drawRetroText(`${label} BEST: ${bestScore}`, W / 2, 318, 22, "#fde047");
+    drawRetroText("TAP TO RETRY", W / 2, 378, 20);
   }
 }
 
@@ -486,8 +630,10 @@ function loop() {
   drawPipes();
   drawGround();
   drawBird();
+  drawPopups();
   drawHUD();
   requestAnimationFrame(loop);
 }
 
+setDifficulty(currentDiff);
 loop();
